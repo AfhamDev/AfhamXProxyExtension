@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AfhamXProxies</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app" id="appRoot">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/emblem.png" alt="AfhamXProxies" class="brand-logo" />
+        <span class="brand-name">AfhamXProxies</span>
+      </div>
+      <button class="icon-btn" id="settingsBtn" title="Settings">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+    </header>
+
+    <main class="main-view" id="mainView">
+      <section class="hero-card">
+        <div class="globe-wrap">
+          <canvas id="globeCanvas" width="332" height="172"></canvas>
+          <div class="globe-footer">
+            <div class="ip-block" id="copyIpBtn" title="Click to copy IP">
+              <div class="ip-meta" id="geoLabel">Disconnected</div>
+              <div class="ip-value" id="ipValue">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cta-row">
+          <button class="btn-primary" id="connectBtn">Connect</button>
+          <button class="btn-secondary" id="rotateBtn" title="Switch IP">Switch IP</button>
+        </div>
+      </section>
+
+      <div class="suggest-banner hidden" id="suggestBanner">
+        <span class="suggest-text" id="suggestText">Country unavailable.</span>
+        <div class="suggest-actions">
+          <button class="suggest-btn" id="suggestSwitchBtn">Switch</button>
+          <button class="suggest-close" id="suggestCloseBtn" title="Dismiss">&times;</button>
+        </div>
+      </div>
+
+      <div class="pool-tabs" id="poolSelector">
+        <button class="tab-btn active" data-pool="resi">Residential</button>
+        <button class="tab-btn" data-pool="mobile">Mobile</button>
+        <button class="tab-btn" data-pool="dc">Datacenter</button>
+      </div>
+
+      <section class="countries-card">
+        <input type="text" class="search-input" id="countrySearch" placeholder="Search country..." autocomplete="off" />
+        <div class="country-list" id="countryList"></div>
+      </section>
+    </main>
+
+    <section class="settings-view hidden" id="settingsView">
+      <div class="settings-header">
+        <button class="back-btn" id="backBtn">Back</button>
+        <span class="settings-title">Settings</span>
+      </div>
+
+      <div class="form-group">
+        <label>Gateway Host</label>
+        <select id="setHost">
+          <option value="direct.afhamxproxies.xyz">direct.afhamxproxies.xyz</option>
+        </select>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label>Session Mode</label>
+          <select id="setMode">
+            <option value="sticky">Sticky IP</option>
+            <option value="rotate">Auto-Rotate</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Hold TTL</label>
+          <select id="setHold">
+            <option value="10m">10m</option>
+            <option value="15m">15m</option>
+            <option value="30m">30m</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label>State (Optional)</label>
+          <input type="text" id="setState" placeholder="e.g. california" />
+        </div>
+        <div class="form-group">
+          <label>City (Optional)</label>
+          <input type="text" id="setCity" placeholder="e.g. london" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Bypass Domains (Direct)</label>
+        <input type="text" id="setBypassList" placeholder="localhost, *.local, 192.168.*" />
+      </div>
+
+      <div class="toggle-list">
+        <label class="toggle-row">
+          <span>WebRTC Leak Guard</span>
+          <input type="checkbox" id="setWebrtcBlock" checked />
+        </label>
+        <label class="toggle-row">
+          <span>Auto-Connect on Startup</span>
+          <input type="checkbox" id="setAutoConnect" />
+        </label>
+      </div>
+
+      <div class="form-group">
+        <label>API Key</label>
+        <div class="key-wrap">
+          <input type="password" id="setApiKey" placeholder="afx_live_..." />
+          <button class="toggle-vis" id="toggleKeyBtn" type="button">Show</button>
+        </div>
+      </div>
+
+      <div class="settings-hint hidden" id="settingsHint">Enter your AfhamXProxies API key to connect.</div>
+
+      <div class="settings-actions">
+        <button class="btn-secondary" id="copyProxyBtn" type="button">Copy Proxy</button>
+        <button class="btn-primary save-btn" id="saveSettingsBtn">Save</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="world_dots.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
