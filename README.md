@@ -24,10 +24,4 @@ Official Chrome & Brave Manifest V3 proxy switcher extension for **AfhamXProxies
 2. Open `chrome://extensions` (or `brave://extensions`) and enable **Developer mode**.
 3. Click **Load unpacked** and select the `AfhamXProxyExtension` folder.
 4. Click the **AfhamXProxies** extension icon → open **Settings** (gear icon) → paste your `afx_live_...` API key → click **Save**.
-5. Verify **Details → Site access** is set to **On all sites** (required for proxy authentication via `webRequestAuthProvider`).
-
----
-
-## Chrome Web Store Privacy & Permissions
-
-See [PRIVACY.md](./PRIVACY.md) for the full privacy policy and Chrome Web Store permission justifications.
+5. Verify **Details → Site access** is set to **On all sites** (required for proxy authentication).
