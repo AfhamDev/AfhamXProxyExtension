@@ -25,6 +25,7 @@ const DEFAULT_CONFIG = {
   avoidIp: "",
   recentIps: [],
   rotateRetry: 0,
+  stateSeq: 0,
   currentIp: "",
   currentCountry: "",
   currentCity: "",
@@ -87,8 +88,19 @@ function buildProxyUsername(cfg) {
   } else {
     const sid = String(cfg.sessionId || randomHex(8)).replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || randomHex(8);
     user += `-sessid_${sid}-hold${cfg.hold || "30m"}`;
+    const avoidList = [];
     if (cfg.avoidIp && /^\d+\.\d+\.\d+\.\d+$/.test(cfg.avoidIp)) {
-      user += `-avoidip_${cfg.avoidIp.replace(/\./g, "_")}`;
+      avoidList.push(cfg.avoidIp);
+    }
+    if (Array.isArray(cfg.recentIps)) {
+      for (const ip of cfg.recentIps) {
+        if (/^\d+\.\d+\.\d+\.\d+$/.test(ip) && !avoidList.includes(ip)) {
+          avoidList.push(ip);
+        }
+      }
+    }
+    if (avoidList.length > 0) {
+      user += `-avoidips_${avoidList.slice(0, 5).map((ip) => ip.replace(/\./g, "_")).join(",")}`;
     }
   }
   return user;
@@ -114,7 +126,7 @@ async function loadState() {
 
 async function saveState(patch) {
   if (!authLoaded) await loadState();
-  memState = { ...memState, ...patch };
+  memState = { ...memState, ...patch, stateSeq: (memState.stateSeq || 0) + 1 };
   await chrome.storage.local.set(memState);
   if (!memState.connected) {
     chrome.action.setBadgeText({ text: "" });
@@ -235,14 +247,15 @@ async function probeAndUpdateIp(expectedSid, expectedCountry, seq) {
   };
 
   let res = null;
-  try {
-    res = await Promise.any([
-      tryCountryIs(),
-      tryIpWho(),
-      new Promise((resolve, reject) => setTimeout(() => tryIpInfo().then(resolve, reject), 150))
-    ]);
-  } catch (_) {
-    res = null;
+  for (const fn of [tryCountryIs, tryIpWho, tryIpInfo]) {
+    try {
+      res = await fn();
+      if (res && res.ip) break;
+    } catch (_) {}
+    if (seq !== probeSeq || !memState.connected || memState.sessionId !== expectedSid) {
+      clearTimeout(failsafe);
+      return;
+    }
   }
 
   clearTimeout(failsafe);
@@ -364,13 +377,9 @@ async function handleConnect(overrides = {}, isSwitch = false) {
     lastError: ""
   };
   await saveState(next);
-  if (cur.connected || changed) {
-    await clearProxySettings();
-    await new Promise((r) => setTimeout(r, 40));
-  }
   await setProxyConfig(next.activeHost, nextPort, next.bypassList);
   applyWebRtc(true, next.webrtcBlock !== false);
-  await new Promise((r) => setTimeout(r, 80));
+  await new Promise((r) => setTimeout(r, 60));
 
   probeAndUpdateIp(nextSid, country, seq);
   return memState;

@@ -712,6 +712,14 @@ function syncUI(resp) {
     };
   }
   if (!resp || !resp.state) return;
+  if (
+    currentState &&
+    typeof resp.state.stateSeq === "number" &&
+    typeof currentState.stateSeq === "number" &&
+    resp.state.stateSeq < currentState.stateSeq
+  ) {
+    return;
+  }
   currentState = resp.state;
 
   const root = document.getElementById("appRoot");
