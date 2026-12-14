@@ -306,10 +306,26 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
     throw new Error("ipinfo empty");
   };
 
+  const tryCountryIs = async () => {
+    const d0 = await fetchIpWithTimeout(`https://api.country.is/?_=${Date.now()}`, 7000);
+    if (d0 && d0.ip && d0.country) {
+      return {
+        ip: d0.ip,
+        cc: String(d0.country).toUpperCase(),
+        city: "",
+        lat: null,
+        lon: null,
+        latencyMs: Math.max(1, Date.now() - t0)
+      };
+    }
+    throw new Error("country.is empty");
+  };
+
   try {
     res = await Promise.any([
       tryIpWho(),
-      new Promise((resolve, reject) => setTimeout(() => tryIpInfo().then(resolve, reject), 300))
+      new Promise((resolve, reject) => setTimeout(() => tryCountryIs().then(resolve, reject), 250)),
+      new Promise((resolve, reject) => setTimeout(() => tryIpInfo().then(resolve, reject), 500))
     ]);
   } catch (_) {
     res = null;
@@ -323,7 +339,7 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
     if (d3 && d3.ip) {
       res = {
         ip: d3.ip,
-        cc: expectedCountry !== "rand" ? expectedCountry.toUpperCase() : memState.currentCountry,
+        cc: "",
         city: "",
         lat: null,
         lon: null,
@@ -351,6 +367,33 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
   if (seq !== activeProbeSeq || !memState.connected || memState.sessionId !== expectedSessionId) return;
 
   if (tunnelAlive) {
+    const wantCcUpper = expectedCountry && expectedCountry !== "rand" ? expectedCountry.toUpperCase() : "";
+    if (wantCcUpper && res && res.cc && res.cc !== wantCcUpper) {
+      if ((memState.rotateRetry || 0) < 2) {
+        handleConnect({ sessionId: randomHex(8), avoidIp: res.ip || memState.avoidIp || "", rotateRetry: (memState.rotateRetry || 0) + 1 }, true);
+        return;
+      }
+      const sug = pickSuggestedCountry(memState.pool, expectedCountry);
+      await clearProxySettings();
+      applyWebRtcPolicy(false, false);
+      await saveState({
+        connected: false,
+        probing: false,
+        switching: false,
+        probeStartedAt: 0,
+        currentIp: "",
+        currentCountry: "",
+        currentCity: "",
+        currentLat: null,
+        currentLon: null,
+        currentLatencyMs: 0,
+        unavailableCountry: wantCcUpper,
+        suggestedCountry: sug,
+        fallbackNotice: "",
+        lastError: `${wantCcUpper} unavailable (got ${res.cc})`
+      });
+      return;
+    }
     if (memState.switching && memState.avoidIp && res && res.ip && res.ip === memState.avoidIp && (memState.rotateRetry || 0) < 2) {
       handleConnect({ sessionId: randomHex(8), avoidIp: memState.avoidIp, rotateRetry: (memState.rotateRetry || 0) + 1 }, true);
       return;
@@ -361,7 +404,7 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
       switching: false,
       probeStartedAt: 0,
       currentIp: (res && res.ip) || "Active",
-      currentCountry: (res && res.cc) || (expectedCountry !== "rand" ? expectedCountry.toUpperCase() : memState.currentCountry),
+      currentCountry: (res && res.cc) || "",
       currentCity: (res && res.city) || "",
       currentLat: res && typeof res.lat === "number" ? res.lat : null,
       currentLon: res && typeof res.lon === "number" ? res.lon : null,
