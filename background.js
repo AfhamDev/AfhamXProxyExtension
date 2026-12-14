@@ -212,15 +212,8 @@ async function probeAndUpdateIp(expectedSid, expectedCountry, seq) {
   }, 14000);
 
   const t0 = Date.now();
-  const tryCountryIs = async () => {
-    const d = await fetchJson(`https://api.country.is/?_=${Date.now()}`, 4500);
-    if (d && d.ip && d.country) {
-      return { ip: d.ip, cc: String(d.country).toUpperCase(), city: "", lat: null, lon: null, latencyMs: Math.max(1, Date.now() - t0) };
-    }
-    throw new Error("country.is empty");
-  };
   const tryIpWho = async () => {
-    const d = await fetchJson(`https://ipwho.is/?_=${Date.now()}`, 4500);
+    const d = await fetchJson(`https://ipwho.is/?_=${Date.now()}`, 2800);
     if (d && d.ip && d.country_code) {
       return {
         ip: d.ip,
@@ -233,8 +226,15 @@ async function probeAndUpdateIp(expectedSid, expectedCountry, seq) {
     }
     throw new Error("ipwho empty");
   };
+  const tryCountryIs = async () => {
+    const d = await fetchJson(`https://api.country.is/?_=${Date.now()}`, 2800);
+    if (d && d.ip && d.country) {
+      return { ip: d.ip, cc: String(d.country).toUpperCase(), city: "", lat: null, lon: null, latencyMs: Math.max(1, Date.now() - t0) };
+    }
+    throw new Error("country.is empty");
+  };
   const tryIpInfo = async () => {
-    const d = await fetchJson(`https://ipinfo.io/json?_=${Date.now()}`, 4500);
+    const d = await fetchJson(`https://ipinfo.io/json?_=${Date.now()}`, 2800);
     if (d && d.ip && d.country) {
       let lat = null, lon = null;
       if (d.loc && String(d.loc).includes(",")) {
@@ -247,7 +247,7 @@ async function probeAndUpdateIp(expectedSid, expectedCountry, seq) {
   };
 
   let res = null;
-  for (const fn of [tryCountryIs, tryIpWho, tryIpInfo]) {
+  for (const fn of [tryIpWho, tryCountryIs, tryIpInfo]) {
     try {
       res = await fn();
       if (res && res.ip) break;
@@ -290,7 +290,7 @@ async function probeAndUpdateIp(expectedSid, expectedCountry, seq) {
 
     const recent = Array.isArray(memState.recentIps) ? memState.recentIps : [];
     const hitDuplicate = memState.switching && (res.ip === memState.avoidIp || recent.includes(res.ip));
-    if (hitDuplicate && (memState.rotateRetry || 0) < 3) {
+    if (hitDuplicate && (memState.rotateRetry || 0) < 2) {
       handleConnect({ sessionId: randomHex(8), avoidIp: res.ip, rotateRetry: (memState.rotateRetry || 0) + 1 }, true);
       return;
     }
