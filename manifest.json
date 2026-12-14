@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AfhamXProxies",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Global residential, mobile, and datacenter proxy switcher for AfhamXProxies.",
   "icons": {
     "16": "icons/icon16.png",
