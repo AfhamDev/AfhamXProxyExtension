@@ -594,8 +594,22 @@ function renderGlobe() {
 
 function sendBg(type, patch = {}) {
   return new Promise((resolve) => {
+    let settled = false;
+    const t = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: false, error: "Background timeout" });
+    }, 8000);
     chrome.runtime.sendMessage({ type, patch }, (resp) => {
-      resolve(resp || {});
+      if (settled) return;
+      settled = true;
+      clearTimeout(t);
+      const err = chrome.runtime.lastError;
+      if (err) {
+        resolve({ ok: false, error: err.message });
+        return;
+      }
+      resolve(resp || { ok: false, error: "Empty response" });
     });
   });
 }
@@ -711,16 +725,23 @@ function syncUI(resp) {
       dc: Array.isArray(resp.poolCountries.dc) && resp.poolCountries.dc.length > 0 ? resp.poolCountries.dc : POOL_COUNTRIES.dc
     };
   }
-  if (!resp || !resp.state) return;
-  if (
-    currentState &&
-    typeof resp.state.stateSeq === "number" &&
-    typeof currentState.stateSeq === "number" &&
-    resp.state.stateSeq < currentState.stateSeq
-  ) {
-    return;
+  if (!resp || !resp.state) {
+    if (resp && resp.ok === false && resp.error && currentState) {
+      currentState = { ...currentState, probing: false, switching: false, lastError: resp.error };
+    } else {
+      return;
+    }
+  } else {
+    if (
+      currentState &&
+      typeof resp.state.stateSeq === "number" &&
+      typeof currentState.stateSeq === "number" &&
+      resp.state.stateSeq < currentState.stateSeq
+    ) {
+      return;
+    }
+    currentState = resp.state;
   }
-  currentState = resp.state;
 
   const root = document.getElementById("appRoot");
   root.classList.toggle("connected", Boolean(currentState.connected));
@@ -776,7 +797,13 @@ function syncUI(resp) {
     if (ipSpeed) ipSpeed.classList.add("hidden");
   } else {
     const sel = getCountryMeta(currentState.country || "rand");
-    geoLabel.textContent = currentState.apiKey ? `Disconnected • ${sel.name}${activeStateText}` : "API key required";
+    if (!currentState.apiKey) {
+      geoLabel.textContent = "API key required";
+    } else if (currentState.lastError) {
+      geoLabel.textContent = currentState.lastError;
+    } else {
+      geoLabel.textContent = `Disconnected • ${sel.name}${activeStateText}`;
+    }
     ipValue.textContent = "-";
     if (ipSpeed) ipSpeed.classList.add("hidden");
   }
@@ -787,14 +814,12 @@ function syncUI(resp) {
   if (currentState.unavailableCountry && currentState.suggestedCountry && !isBusy) {
     const unavailName = getCountryMeta(currentState.unavailableCountry.toLowerCase()).name;
     const sugName = getCountryMeta(currentState.suggestedCountry.toLowerCase()).name;
-    suggestText.textContent = `No ${currentState.pool} or Datacenter node in ${unavailName}. Switch to ${sugName} instead?`;
+    suggestText.textContent = currentState.pool === "dc"
+      ? `No Datacenter node in ${unavailName}. Switch to ${sugName} instead?`
+      : `No ${currentState.pool} node in ${unavailName}. Switch to ${sugName} instead?`;
     suggestSwitchBtn.textContent = `Switch to ${currentState.suggestedCountry.toUpperCase()}`;
     suggestSwitchBtn.dataset.country = currentState.suggestedCountry.toLowerCase();
     suggestSwitchBtn.classList.remove("hidden");
-    banner.classList.remove("hidden");
-  } else if (currentState.fallbackNotice && !isBusy) {
-    suggestText.textContent = currentState.fallbackNotice;
-    suggestSwitchBtn.classList.add("hidden");
     banner.classList.remove("hidden");
   } else {
     banner.classList.add("hidden");
@@ -802,6 +827,7 @@ function syncUI(resp) {
 
   document.querySelectorAll("#poolSelector .tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.pool === currentState.pool);
+    btn.disabled = isBusy;
   });
 
   const settingsHidden = document.getElementById("settingsView").classList.contains("hidden");
@@ -846,10 +872,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   sendBg("SYNC_POOLS").then((r) => syncUI(r));
 
-  chrome.storage.onChanged.addListener(async (_changes, area) => {
-    if (area === "local") {
-      syncUI(await sendBg("GET_STATE"));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !currentState) return;
+    const nextState = { ...currentState };
+    for (const [k, ch] of Object.entries(changes)) {
+      nextState[k] = ch.newValue;
     }
+    syncUI({ state: nextState });
   });
 
   document.getElementById("connectBtn").addEventListener("click", async () => {
@@ -886,11 +915,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("copyIpBtn").addEventListener("click", async () => {
     if (!currentState?.currentIp) return;
-    await navigator.clipboard.writeText(currentState.currentIp);
-    const label = document.getElementById("geoLabel");
-    const prev = label.textContent;
-    label.textContent = "Copied IP";
-    setTimeout(() => { label.textContent = prev; }, 1000);
+    try {
+      await navigator.clipboard.writeText(currentState.currentIp);
+      const label = document.getElementById("geoLabel");
+      label.textContent = "Copied IP";
+      setTimeout(() => { if (currentState) syncUI({ state: currentState }); }, 900);
+    } catch (_) {}
   });
 
   document.querySelectorAll("#poolSelector .tab-btn").forEach((btn) => {
