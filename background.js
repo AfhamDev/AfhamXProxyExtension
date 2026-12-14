@@ -32,6 +32,8 @@ const DEFAULT_CONFIG = {
   webrtcBlock: true,
   autoConnect: false,
   sessionId: "",
+  avoidIp: "",
+  rotateRetry: 0,
   currentIp: "",
   currentCountry: "",
   currentCity: "",
@@ -50,6 +52,7 @@ const DEFAULT_CONFIG = {
 let memState = { ...DEFAULT_CONFIG };
 let authCacheLoaded = false;
 let activeProbeSeq = 0;
+let lastProbeAt = 0;
 
 function randomHex(len = 8) {
   const bytes = new Uint8Array(Math.ceil(len / 2));
@@ -61,14 +64,11 @@ function randomHex(len = 8) {
 
 function nextRotationPort(curPort) {
   const cur = parseInt(curPort || 14700, 10);
-  let next = cur;
-  for (let i = 0; i < 8 && next === cur; i++) {
-    next = 14700 + Math.floor(Math.random() * 100);
+  if (Number.isNaN(cur) || cur < 14700 || cur > 14799) {
+    return 14700 + Math.floor(Math.random() * 100);
   }
-  if (next === cur) {
-    next = cur >= 14799 ? 14700 : cur + 1;
-  }
-  return next;
+  // Coprime stride (+13 mod 100) visits all 100 ports without repeating so Chrome never reuses an open H2 proxy socket.
+  return 14700 + ((cur - 14700 + 13) % 100);
 }
 
 function sanitizeCountryForPool(pool, country) {
@@ -78,22 +78,31 @@ function sanitizeCountryForPool(pool, country) {
 }
 
 async function refreshLivePoolCountries(host) {
-  const targetHost = host || memState.host || "direct.afhamxproxies.xyz";
-  const data = await fetchIpWithTimeout(`http://${targetHost}:14700/__afx/pools?_=${Date.now()}`, 2500);
-  if (data && Array.isArray(data.dc) && data.dc.length > 0) {
-    livePoolCountries.dc = data.dc.map((c) => String(c).toLowerCase());
-  }
+  const targetHost = (host || memState.host || "direct.afhamxproxies.xyz").trim();
+  if (!targetHost) return livePoolCountries;
+  try {
+    const data = await fetchIpWithTimeout(`http://${targetHost}:14700/__afx/pools?_=${Date.now()}`, 1800);
+    if (data && Array.isArray(data.dc) && data.dc.length > 0) {
+      livePoolCountries.dc = data.dc.map((c) => String(c).toLowerCase());
+    }
+    if (data && Array.isArray(data.resi) && data.resi.length > 0) {
+      livePoolCountries.resi = data.resi.map((c) => String(c).toLowerCase());
+    }
+    if (data && Array.isArray(data.mobile) && data.mobile.length > 0) {
+      livePoolCountries.mobile = data.mobile.map((c) => String(c).toLowerCase());
+    }
+  } catch (_) {}
   return livePoolCountries;
 }
 
 function pickSuggestedCountry(pool, failedCountry) {
   const failed = (failedCountry || "").toLowerCase();
-  if (pool === "dc") {
-    const live = (livePoolCountries.dc || []).filter((c) => c !== "rand" && c !== failed);
-    return live[0] || (failed === "us" ? "de" : "us");
+  const live = (livePoolCountries[pool] || []).filter((c) => c !== "rand" && c !== failed);
+  if (live.length > 0) {
+    return live[0];
   }
   const preferred = pool === "mobile"
-    ? ["us", "de", "gb", "in", "ca", "fr", "it", "br", "jp"]
+    ? ["in", "us", "de", "gb", "ca", "fr", "it", "br", "jp"]
     : ["us", "de", "gb", "in", "ca", "fr", "es", "nl"];
   return preferred.find((c) => c !== failed) || (failed === "us" ? "de" : "us");
 }
@@ -112,6 +121,9 @@ function buildProxyUsername(cfg) {
     const sid = (cfg.sessionId || randomHex(8)).replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || randomHex(8);
     const hold = cfg.hold || "30m";
     user += `-sessid_${sid}-hold${hold}`;
+    if (cfg.avoidIp && /^\d+\.\d+\.\d+\.\d+$/.test(cfg.avoidIp)) {
+      user += `-avoidip_${cfg.avoidIp.replace(/\./g, "_")}`;
+    }
   }
   return user;
 }
@@ -229,9 +241,10 @@ async function fetchIpWithTimeout(url, timeoutMs) {
   }
 }
 
-async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq) {
+async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, silent = false) {
   const seq = probeSeq !== undefined ? probeSeq : ++activeProbeSeq;
-  const failsafe = setTimeout(async () => {
+  lastProbeAt = Date.now();
+  const failsafe = silent ? null : setTimeout(async () => {
     if (seq !== activeProbeSeq) return;
     if (memState.connected && memState.sessionId === expectedSessionId && (memState.probing || memState.switching)) {
       const ccLower = (expectedCountry || "").toLowerCase();
@@ -254,27 +267,26 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq) {
         lastError: ccLower && ccLower !== "rand" ? `${ccLower.toUpperCase()} unavailable` : "No active node"
       });
     }
-  }, 22000);
+  }, 35000);
 
   let res = null;
   const t0 = Date.now();
-  const d1 = await fetchIpWithTimeout(`https://ipwho.is/?_=${Date.now()}`, 5000);
-  if (seq !== activeProbeSeq || !memState.connected || memState.sessionId !== expectedSessionId) { clearTimeout(failsafe); return; }
-  if (d1 && d1.ip && d1.country_code) {
-    res = {
-      ip: d1.ip,
-      cc: String(d1.country_code).toUpperCase(),
-      city: d1.city ? String(d1.city) : "",
-      lat: typeof d1.latitude === "number" ? d1.latitude : null,
-      lon: typeof d1.longitude === "number" ? d1.longitude : null,
-      latencyMs: Math.max(1, Date.now() - t0)
-    };
-  }
-
-  if (!res) {
-    const t1 = Date.now();
-    const d2 = await fetchIpWithTimeout(`https://ipinfo.io/json?_=${Date.now()}`, 4500);
-    if (seq !== activeProbeSeq || !memState.connected || memState.sessionId !== expectedSessionId) { clearTimeout(failsafe); return; }
+  const tryIpWho = async () => {
+    const d1 = await fetchIpWithTimeout(`https://ipwho.is/?_=${Date.now()}`, 8000);
+    if (d1 && d1.ip && d1.country_code) {
+      return {
+        ip: d1.ip,
+        cc: String(d1.country_code).toUpperCase(),
+        city: d1.city ? String(d1.city) : "",
+        lat: typeof d1.latitude === "number" ? d1.latitude : null,
+        lon: typeof d1.longitude === "number" ? d1.longitude : null,
+        latencyMs: Math.max(1, Date.now() - t0)
+      };
+    }
+    throw new Error("ipwho empty");
+  };
+  const tryIpInfo = async () => {
+    const d2 = await fetchIpWithTimeout(`https://ipinfo.io/json?_=${Date.now()}`, 8000);
     if (d2 && d2.ip) {
       let lat = null, lon = null;
       if (d2.loc && String(d2.loc).includes(",")) {
@@ -282,20 +294,31 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq) {
         const pLat = parseFloat(parts[0]), pLon = parseFloat(parts[1]);
         if (!Number.isNaN(pLat) && !Number.isNaN(pLon)) { lat = pLat; lon = pLon; }
       }
-      res = {
+      return {
         ip: d2.ip,
         cc: d2.country ? String(d2.country).toUpperCase() : "",
         city: d2.city ? String(d2.city) : "",
         lat,
         lon,
-        latencyMs: Math.max(1, Date.now() - t1)
+        latencyMs: Math.max(1, Date.now() - t0)
       };
     }
+    throw new Error("ipinfo empty");
+  };
+
+  try {
+    res = await Promise.any([
+      tryIpWho(),
+      new Promise((resolve, reject) => setTimeout(() => tryIpInfo().then(resolve, reject), 300))
+    ]);
+  } catch (_) {
+    res = null;
   }
+  if (seq !== activeProbeSeq || !memState.connected || memState.sessionId !== expectedSessionId) { clearTimeout(failsafe); return; }
 
   if (!res) {
     const t2 = Date.now();
-    const d3 = await fetchIpWithTimeout(`https://api.ipify.org?format=json&_=${Date.now()}`, 4500);
+    const d3 = await fetchIpWithTimeout(`https://api.ipify.org?format=json&_=${Date.now()}`, 7000);
     if (seq !== activeProbeSeq || !memState.connected || memState.sessionId !== expectedSessionId) { clearTimeout(failsafe); return; }
     if (d3 && d3.ip) {
       res = {
@@ -313,7 +336,7 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq) {
   let tunnelAlive = Boolean(res && res.ip);
   if (!tunnelAlive) {
     const ctrl = new AbortController();
-    const gt = setTimeout(() => ctrl.abort(), 2500);
+    const gt = setTimeout(() => ctrl.abort(), 6000);
     try {
       await fetch(`https://www.google.com/generate_204?_=${Date.now()}`, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
       tunnelAlive = true;
@@ -328,6 +351,11 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq) {
   if (seq !== activeProbeSeq || !memState.connected || memState.sessionId !== expectedSessionId) return;
 
   if (tunnelAlive) {
+    if (memState.switching && memState.avoidIp && res && res.ip && res.ip === memState.avoidIp && (memState.rotateRetry || 0) < 2) {
+      handleConnect({ sessionId: randomHex(8), avoidIp: memState.avoidIp, rotateRetry: (memState.rotateRetry || 0) + 1 }, true);
+      return;
+    }
+    lastProbeAt = Date.now();
     await saveState({
       probing: false,
       switching: false,
@@ -344,6 +372,8 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq) {
     });
     return;
   }
+
+  if (silent) return;
 
   const ccLower = (expectedCountry || "").toLowerCase();
   const sug = ccLower && ccLower !== "rand" ? pickSuggestedCountry(memState.pool, ccLower) : "";
@@ -434,6 +464,7 @@ async function handleConnect(overrides = {}, isSwitch = false) {
     await new Promise((r) => setTimeout(r, 60));
   }
   await applyFreshProxyRoute({ ...next, activePort: nextPort }, false);
+  await new Promise((r) => setTimeout(r, 150));
 
   probeAndUpdateIp(next.sessionId, next.country, seq);
   return memState;
@@ -462,7 +493,8 @@ async function handleDisconnect() {
 }
 
 async function handleRotate() {
-  return handleConnect({ sessionId: randomHex(8) }, true);
+  const prevIp = (memState && memState.currentIp && /^\d+\.\d+\.\d+\.\d+$/.test(memState.currentIp)) ? memState.currentIp : (memState.avoidIp || "");
+  return handleConnect({ sessionId: randomHex(8), avoidIp: prevIp, rotateRetry: 0 }, true);
 }
 
 if (chrome?.webRequest?.onAuthRequired) {
@@ -524,6 +556,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     try {
       if (msg.type === "GET_STATE") {
         const s = await loadState();
+        if (s.connected && !s.probing && !s.switching && Date.now() - lastProbeAt > 5000) {
+          probeAndUpdateIp(s.sessionId, s.country, undefined, true);
+        }
         sendResponse({ ok: true, state: s, username: buildProxyUsername(s), poolCountries: livePoolCountries });
         return;
       }
@@ -537,7 +572,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       if (msg.type === "CONNECT") {
         const cur = await loadState();
-        const s = await handleConnect(msg.patch || {}, Boolean(cur.connected));
+        const s = await handleConnect({ ...(msg.patch || {}), avoidIp: "", rotateRetry: 0 }, Boolean(cur.connected));
         sendResponse({ ok: true, state: s, username: buildProxyUsername(s) });
         return;
       }
