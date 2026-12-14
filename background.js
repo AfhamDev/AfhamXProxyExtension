@@ -267,12 +267,12 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
         lastError: ccLower && ccLower !== "rand" ? `${ccLower.toUpperCase()} unavailable` : "No active node"
       });
     }
-  }, 35000);
+  }, 15000);
 
   let res = null;
   const t0 = Date.now();
   const tryIpWho = async () => {
-    const d1 = await fetchIpWithTimeout(`https://ipwho.is/?_=${Date.now()}`, 8000);
+    const d1 = await fetchIpWithTimeout(`https://ipwho.is/?_=${Date.now()}`, 4500);
     if (d1 && d1.ip && d1.country_code) {
       return {
         ip: d1.ip,
@@ -286,7 +286,7 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
     throw new Error("ipwho empty");
   };
   const tryIpInfo = async () => {
-    const d2 = await fetchIpWithTimeout(`https://ipinfo.io/json?_=${Date.now()}`, 8000);
+    const d2 = await fetchIpWithTimeout(`https://ipinfo.io/json?_=${Date.now()}`, 4500);
     if (d2 && d2.ip) {
       let lat = null, lon = null;
       if (d2.loc && String(d2.loc).includes(",")) {
@@ -307,7 +307,7 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
   };
 
   const tryCountryIs = async () => {
-    const d0 = await fetchIpWithTimeout(`https://api.country.is/?_=${Date.now()}`, 7000);
+    const d0 = await fetchIpWithTimeout(`https://api.country.is/?_=${Date.now()}`, 4500);
     if (d0 && d0.ip && d0.country) {
       return {
         ip: d0.ip,
@@ -323,9 +323,9 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
 
   try {
     res = await Promise.any([
+      tryCountryIs(),
       tryIpWho(),
-      new Promise((resolve, reject) => setTimeout(() => tryCountryIs().then(resolve, reject), 250)),
-      new Promise((resolve, reject) => setTimeout(() => tryIpInfo().then(resolve, reject), 500))
+      new Promise((resolve, reject) => setTimeout(() => tryIpInfo().then(resolve, reject), 150))
     ]);
   } catch (_) {
     res = null;
@@ -334,7 +334,7 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
 
   if (!res) {
     const t2 = Date.now();
-    const d3 = await fetchIpWithTimeout(`https://api.ipify.org?format=json&_=${Date.now()}`, 7000);
+    const d3 = await fetchIpWithTimeout(`https://api.ipify.org?format=json&_=${Date.now()}`, 3500);
     if (seq !== activeProbeSeq || !memState.connected || memState.sessionId !== expectedSessionId) { clearTimeout(failsafe); return; }
     if (d3 && d3.ip) {
       res = {
@@ -352,7 +352,7 @@ async function probeAndUpdateIp(expectedSessionId, expectedCountry, probeSeq, si
   let tunnelAlive = Boolean(res && res.ip);
   if (!tunnelAlive) {
     const ctrl = new AbortController();
-    const gt = setTimeout(() => ctrl.abort(), 6000);
+    const gt = setTimeout(() => ctrl.abort(), 3000);
     try {
       await fetch(`https://www.google.com/generate_204?_=${Date.now()}`, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
       tunnelAlive = true;
